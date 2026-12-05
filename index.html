@@ -12,9 +12,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-180.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Courier+Prime:ital,wght@0,400;0,700;1,400&family=Cutive+Mono&family=Special+Elite&family=IBM+Plex+Mono:wght@400&family=Space+Mono&family=Xanh+Mono&family=Anonymous+Pro&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="fonts/fonts.css">
+<link rel="preload" href="fonts/courier-prime-400.woff2" as="font" type="font/woff2" crossorigin>
 <style>
 :root{
   --desk:#7f7772; --desk-2:#6f6762; --ink:#1c1916; --ink-soft:rgba(28,25,22,.62); --platen:#1a1715; --platen-hi:#4a433d;
@@ -250,6 +249,14 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border:0;border-radiu
 .entry .arrow svg{width:18px;height:18px}
 .empty{padding:40px 10px;text-align:center;color:var(--chrome-soft);font-family:var(--serif);font-size:19px;font-style:italic}
 .arch-foot{display:flex;gap:10px;justify-content:center;margin-top:30px;flex-wrap:wrap}
+.syncbox:empty{display:none}
+.syncbox{margin:18px 0 0;background:var(--card);border-radius:20px;padding:14px 16px}
+.sync-row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.sync-row b{display:block;font-size:15px}
+.sync-row span{display:block;font-size:13px;color:var(--chrome-soft);margin-top:2px}
+.sync-actions{display:flex;gap:8px}
+.btn .g{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:#fff;color:#4285f4;font-weight:700;font-size:13px;font-family:Arial,sans-serif}
+.save-dot.cloud{background:#7fb37f;opacity:1}
 .badge{font-size:11px;font-weight:600;padding:2px 7px;border-radius:99px;background:var(--chrome-line)}
 .badge.done{background:rgba(217,164,65,.25);color:var(--amber-ink)}
 
@@ -367,7 +374,7 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border:0;border-radiu
     <div class="seg" id="setTabs"></div>
     <div id="setPane"></div>
   </div>
-  <div class="modal-foot">Adler 500 · Änderungen wirken sofort.</div>
+  <div class="modal-foot">Adler 500 · Änderungen wirken sofort. · <a href="datenschutz.html" style="color:inherit">Datenschutz</a></div>
 </section>
 
 <!-- Schreibprotokoll -->
@@ -395,6 +402,7 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border:0;border-radiu
 <div class="toast" id="toast"></div>
 <input type="file" id="importFile" accept="application/json,.json" hidden>
 
+<script src="firebase-config.js"></script>
 <script>
 (() => {
 'use strict';
@@ -805,7 +813,155 @@ const persistDocs = () => {
   const keep = docs.filter(d => d.text.length > 0 || d.finished);
   const ok = store.set('adler500.docs', keep);
   store.set('adler500.current', doc ? doc.id : null);
+  Sync.schedule();
   return ok;
+};
+
+/* ================= Synchronisierung (optional, Google-Anmeldung über Firebase) =================
+   Lokal zuerst: Alles wird sofort im Browser gespeichert. Ist man angemeldet, werden geänderte Texte
+   nach einer kurzen Tipp-Pause hochgeladen; Änderungen anderer Geräte kommen live herein.
+   Konflikt: die neuere Fassung (updated) gewinnt. Gelöschte Texte werden als „Grabstein“ übertragen. */
+const Sync = {
+  enabled: !!window.ADLER_FIREBASE,
+  api: null, user: null, state: 'off',          // off | loading | out | idle | busy | offline | error
+  synced: store.get('adler500.synced', {}),      // id -> updated, der zuletzt mit der Cloud übereinstimmte
+  deleted: store.get('adler500.deleted', {}),    // id -> Löschzeitpunkt, noch nicht hochgeladen
+  t: 0, tMax: 0, busy: false, again: false, lastOk: 0,
+  save() { store.set('adler500.synced', this.synced); store.set('adler500.deleted', this.deleted); },
+  async init() {
+    if (!this.enabled) return;
+    this.state = 'loading';
+    try {
+      this.api = await import('./sync-firebase.js');
+      await this.api.start(window.ADLER_FIREBASE, {
+        onUser: u => this.onUser(u), onRemote: (l, c) => this.onRemote(l, c), onError: e => this.onError(e)
+      });
+    } catch (e) { this.state = 'error'; this.err = 'Synchronisierung nicht erreichbar (offline?)'; this.ui(); }
+  },
+  onUser(u) {
+    if (u) {
+      // Gehören die Texte auf diesem Gerät zu einem anderen Konto? Dann nicht ungefragt hochladen.
+      const owner = store.get('adler500.owner', null), local = docs.filter(d => d.text.length > 0 || d.finished);
+      const foreign = local.filter(d => !(d.id in this.synced));
+      if (owner && owner !== u.uid && foreign.length && !confirm(`Auf diesem Gerät ${foreign.length === 1 ? 'liegt ein Text' : `liegen ${foreign.length} Texte`} eines anderen Kontos. In dein Konto übernehmen?`)) {
+        foreign.forEach(d => { this.synced[d.id] = d.updated; }); this.save();
+      }
+      store.set('adler500.owner', u.uid);
+    }
+    this.user = u; this.state = u ? 'idle' : 'out';
+    if (!u) { this.synced = {}; this.save(); }
+    this.ui(); if (u) this.schedule(0);
+  },
+  onError(e) {
+    console.warn('Sync', e);
+    const code = e && e.code || '';
+    this.err = code === 'auth/unauthorized-domain' ? 'Diese Adresse ist in Firebase nicht freigegeben.'
+      : code.includes('permission') ? 'Keine Berechtigung – Firestore-Regeln prüfen.'
+      : code === 'auth/network-request-failed' || code === 'unavailable' ? 'Offline – wird später abgeglichen.'
+      : 'Fehler bei der Synchronisierung.';
+    this.state = code === 'unavailable' || code === 'auth/network-request-failed' ? 'offline' : 'error';
+    this.ui();
+  },
+  clean(r) {
+    const { id, no, title = '', text = '', created = r.updated, updated, finished = null, goal = S.goal, forwardOnly = false, sessions = [] } = r;
+    return { id, no, title, text, created, updated, finished, goal, forwardOnly, sessions: (sessions || []).map(x => ({ ...x, open:false })) };
+  },
+  onRemote(list) {
+    let changed = false, reloadCurrent = false;
+    for (const r of list) {
+      if (!r || typeof r.updated !== 'number') continue;
+      const local = docs.find(d => d.id === r.id);
+      if (r.deleted) {
+        delete this.deleted[r.id];
+        if (local && local.updated <= r.updated) {
+          docs = docs.filter(d => d !== local); changed = true;
+          if (local === doc) reloadCurrent = 'gone';
+        }
+        this.synced[r.id] = r.updated;
+      } else if (!local) {
+        if (this.deleted[r.id] && this.deleted[r.id] >= r.updated) continue;   // hier gelöscht, gleich hochladen
+        docs.push(this.clean(r)); this.synced[r.id] = r.updated; changed = true;
+      } else if (r.updated > local.updated) {
+        Object.assign(local, this.clean(r)); this.synced[r.id] = r.updated; changed = true;
+        if (local === doc) reloadCurrent = 'update';
+      } else if (r.updated === local.updated) this.synced[r.id] = r.updated;
+    }
+    this.save();
+    if (changed) {
+      store.set('adler500.docs', docs.filter(d => d.text.length > 0 || d.finished));
+      if (reloadCurrent === 'gone') { doc = null; loadDoc(docs.find(x => !x.finished && !x.text) || newDoc()); }
+      else if (reloadCurrent === 'update') { input.value = doc.text; lines = []; lineEls.forEach(el => el.remove()); lineEls = []; render(true); caretEnd(); }
+      if ($('#archive').classList.contains('open') && !$('#archive').classList.contains('detail')) renderArchive(true);
+    }
+    this.lastOk = Date.now(); if (this.state !== 'busy') this.state = 'idle'; this.ui();
+    this.schedule();
+  },
+  // nach 3 s Pause hochladen, spätestens alle 30 s während man schreibt
+  schedule(delay = 3000) {
+    if (!this.user) return;
+    const due = Date.now() + delay;
+    if (this.t && this.urgentDue && this.urgentDue <= due) return;   // ein dringender Upload steht schon an
+    this.urgentDue = delay < 3000 ? due : 0;
+    clearTimeout(this.t); this.t = setTimeout(() => this.push(), delay);
+    if (!this.tMax) this.tMax = setTimeout(() => this.push(), 30000);
+  },
+  async push() {
+    clearTimeout(this.t); clearTimeout(this.tMax); this.t = this.tMax = 0; this.urgentDue = 0;
+    if (!this.user || !this.api) return;
+    if (this.busy) { this.again = true; return; }
+    const ups = docs.filter(d => (d.text.length > 0 || d.finished) && d.updated > (this.synced[d.id] || 0))
+      .map(d => JSON.parse(JSON.stringify({ ...d, sessions: d.sessions.map(x => ({ ...x })) })));
+    const dels = Object.entries(this.deleted);
+    if (!ups.length && !dels.length) { this.state = 'idle'; this.ui(); return; }
+    this.busy = true; this.state = 'busy'; this.ui();
+    try {
+      await this.api.write(this.user.uid, ups, dels);
+      ups.forEach(d => { this.synced[d.id] = Math.max(this.synced[d.id] || 0, d.updated); });
+      dels.forEach(([id, ts]) => { if (this.deleted[id] === ts) delete this.deleted[id]; this.synced[id] = ts; });
+      this.save(); this.lastOk = Date.now(); this.state = 'idle';
+    } catch (e) { this.onError(e); }
+    this.busy = false; this.ui();
+    if (this.again) { this.again = false; this.schedule(500); }
+  },
+  markDeleted(id) { this.deleted[id] = Date.now(); this.save(); this.schedule(500); },
+  async signIn() {
+    if (!this.api) { toast('Synchronisierung lädt noch …'); return; }
+    try { await this.api.signIn(); } catch (e) { this.onError(e); toast(this.err); }
+  },
+  async signOut() {
+    if (!confirm('Abmelden? Deine Texte bleiben auf diesem Gerät und in der Cloud erhalten.')) return;
+    await this.push(); await this.api.signOut();
+    if (confirm('Texte zusätzlich von diesem Gerät entfernen? (Sinnvoll auf fremden Geräten – in der Cloud bleiben sie erhalten.)')) {
+      docs = []; store.set('adler500.docs', []); this.synced = {}; this.deleted = {}; this.save();
+      doc = null; loadDoc(newDoc()); renderArchive(true); toast('Abgemeldet und vom Gerät entfernt');
+    } else toast('Abgemeldet');
+  },
+  async deleteCloud() {
+    if (!confirm('Alle Texte in der Cloud und dein Konto löschen? Die Texte auf diesem Gerät bleiben erhalten. Das lässt sich nicht rückgängig machen.')) return;
+    try { await this.api.deleteEverything(this.user.uid); this.synced = {}; this.deleted = {}; this.save(); toast('Cloud-Daten und Konto gelöscht'); }
+    catch (e) { this.onError(e); toast('Löschen fehlgeschlagen'); }
+  },
+  label() {
+    if (!this.enabled || !this.user) return null;
+    return { busy:'Synchronisiere …', offline:'Offline – später abgeglichen', error:'Sync-Fehler', idle:'Synchronisiert' }[this.state] || null;
+  },
+  ui() {
+    const l = this.label(); if (l && !dirty) $('#saveTxt').textContent = l;
+    $('#saveDot').classList.toggle('cloud', this.state === 'idle' && !!this.user);
+    const box = document.querySelector('#syncBox'); if (box) box.innerHTML = this.boxHtml(), this.bindBox(box);
+  },
+  boxHtml() {
+    if (!this.enabled) return '';
+    if (this.state === 'loading') return `<div class="sync-row"><div><b>Auf allen Geräten schreiben</b><span>Verbinde …</span></div></div>`;
+    if (!this.user) return `<div class="sync-row"><div><b>Auf allen Geräten schreiben</b><span>${this.state === 'error' ? esc(this.err || '') : 'Melde dich an, dann sind deine Texte auf iPhone, iPad und Computer gleich.'}</span></div>
+      <button class="btn primary" data-s="in"><span class="g">G</span>Mit Google anmelden</button></div>`;
+    const when = this.lastOk ? new Date(this.lastOk).toLocaleTimeString('de-DE', { hour:'2-digit', minute:'2-digit' }) : '';
+    return `<div class="sync-row"><div><b>${esc(this.user.name || this.user.email)}</b><span>${esc(this.user.email)} · ${esc(this.label() || '')}${when && this.state === 'idle' ? ' · ' + when : ''}</span></div>
+      <div class="sync-actions"><button class="btn" data-s="out">Abmelden</button><button class="btn danger" data-s="del">Cloud löschen</button></div></div>`;
+  },
+  bindBox(box) {
+    box.querySelectorAll('[data-s]').forEach(b => b.onclick = () => ({ in:() => this.signIn(), out:() => this.signOut(), del:() => this.deleteCloud() })[b.dataset.s]());
+  }
 };
 const nextNo = () => docs.reduce((m, d) => Math.max(m, d.no || 0), 0) + 1;
 const newDoc = () => {
@@ -1349,7 +1505,7 @@ function showLog(d, opt = {}) {
     if (a === 'export') { ev.stopPropagation(); toggleExportMenu(d, b); }
     if (a === 'delete') {
       if (!confirm(`„${docTitle(d)}“ wirklich löschen? Das lässt sich nicht rückgängig machen.`)) return;
-      docs = docs.filter(x => x !== d);
+      docs = docs.filter(x => x !== d); Sync.markDeleted(d.id);
       if (doc === d) { doc = null; loadDoc(docs.find(x => !x.finished) || newDoc()); }
       persistDocs(); close(); renderArchive(); toast('Gelöscht');
     }
@@ -1394,6 +1550,7 @@ function renderArchive(quiet) {   // quiet: ohne Einblend-Animation (Rückkehr v
       <div><div class="eyebrow">Logbuch</div><h2>Archiv</h2></div>
       <div style="display:flex;gap:8px"><button class="btn primary" id="aNew">${ICON.plus}<span>Neues Blatt</span></button><button class="xbtn" id="aClose" aria-label="Schließen" style="background:var(--card)">${ICON.x}</button></div>
     </div>
+    ${Sync.enabled ? '<div class="syncbox" id="syncBox"></div>' : ''}
     <div class="stats">
       <div class="stat" style="--d:.05s"><div class="v" data-n="${totalW}">0</div><div class="k">Wörter gesamt</div></div>
       <div class="stat" style="--d:.12s"><div class="v" data-h="${totalA}">0</div><div class="k">Schreibzeit</div></div>
@@ -1416,7 +1573,7 @@ function renderArchive(quiet) {   // quiet: ohne Einblend-Animation (Rückkehr v
         <span class="arrow">${ICON.chev}</span></button>`;
     }).join('') : `<div class="empty">${q ? 'Nichts gefunden.' : 'Noch leer. Das erste Blatt wartet.'}</div>`}</div>
     <div class="arch-foot"><button class="btn" id="aBackup">${ICON.down}Archiv sichern (JSON)</button><button class="btn" id="aImport">${ICON.up}Sicherung laden</button></div>
-    <p style="text-align:center;font-size:12.5px;color:var(--chrome-soft);margin-top:14px">Alles bleibt lokal in diesem Browser gespeichert. Sichere dein Archiv ab und zu.</p>`;
+    <p style="text-align:center;font-size:12.5px;color:var(--chrome-soft);margin-top:14px">${Sync.user ? 'Deine Texte werden mit deinem Google-Konto synchronisiert.' : 'Alles bleibt lokal in diesem Browser gespeichert. Sichere dein Archiv ab und zu.'} · <a href="datenschutz.html" style="color:inherit">Datenschutz</a></p>`;
   requestAnimationFrame(() => {
     body.classList.add('in');
     body.querySelectorAll('.stat .v').forEach((el, i) => {
@@ -1429,6 +1586,7 @@ function renderArchive(quiet) {   // quiet: ohne Einblend-Animation (Rückkehr v
       body.querySelectorAll('.ring .fg').forEach(el => el.style.strokeDashoffset = el.dataset.off);
     }, quiet ? 0 : 350);
   });
+  Sync.ui();
   $('#aClose').onclick = () => closeArchive();
   $('#aNew').onclick = () => { closeArchive(true); loadDoc(newDoc()); Sound.init(); Sound.carriage(); toast('Neues Blatt eingespannt'); setTimeout(focusInput, 80); };
   const se = $('#aSearch');
@@ -1607,6 +1765,7 @@ function boot() {
   applyLook(); syncToolbar();
   doc = d; input.value = d.text;
   layout(); caretEnd(); cursorBlink(800);
+  Sync.init();
   const vv = window.visualViewport;
   let rT = 0, lastSig = '';
   const onResize = () => {

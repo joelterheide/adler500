@@ -10,6 +10,9 @@ Eine ablenkungsfreie Schreibmaschine im Browser: eine Zeile unter der Lampe, Tas
 - **Export:** PDF, Word (.docx), .txt, .md, Zwischenablage, Teilen – auf iPhone/iPad über das Teilen-Menü („In Dateien sichern“). Archiv-Sicherung als JSON (und wieder einlesen).
 - **Offline & als App:** Funktioniert offline (Service Worker) und lässt sich auf dem iPhone über „Zum Home-Bildschirm“ installieren.
 
+- **Synchronisierung (optional):** Anmeldung mit Google im Archiv, danach sind die Texte auf allen Geräten gleich (Firebase, Server in Frankfurt). Einrichtung: [SYNC-SETUP.md](SYNC-SETUP.md). Ohne Konfiguration läuft alles rein lokal.
+- **Datenschutz:** Schriften und Klänge kommen von der eigenen Seite, keine Anfragen an Google Fonts, kein Tracking. Vorlage: [datenschutz.html](datenschutz.html).
+
 ## Bedienung
 - **Nach unten wischen:** Lampe, Leisten und Wagen blenden aus – nur noch die Schrift. Dort scrollt man mit einem Finger durch den ganzen Text; unten angekommen holt nach oben wischen alles zurück (Desktop: `⌘/Strg + .` bzw. `Esc`).
 - Zurückblättern: Mausrad, Pfeiltasten oder mit zwei Fingern wischen.

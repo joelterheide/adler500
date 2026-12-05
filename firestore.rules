@@ -1,0 +1,18 @@
+rules_version = '2';
+
+// Adler 500: Jede angemeldete Person darf nur ihre eigenen Texte lesen und schreiben.
+// In der Firebase-Konsole unter Firestore Database → Regeln einfügen und veröffentlichen.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{uid}/docs/{docId} {
+      allow read, delete: if request.auth != null && request.auth.uid == uid;
+      allow create, update: if request.auth != null && request.auth.uid == uid
+                            && request.resource.data.updated is number
+                            && (!('text' in request.resource.data) || request.resource.data.text.size() < 900000);
+    }
+    // alles andere ist gesperrt
+    match /{path=**} {
+      allow read, write: if false;
+    }
+  }
+}
