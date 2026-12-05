@@ -257,6 +257,15 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border:0;border-radiu
 .sync-actions{display:flex;gap:8px}
 .btn .g{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:#fff;color:#4285f4;font-weight:700;font-size:13px;font-family:Arial,sans-serif}
 .save-dot.cloud{background:#7fb37f;opacity:1}
+.syncbox .btn:not(.primary){background:var(--panel);box-shadow:inset 0 0 0 1px var(--chrome-line)}
+.mailform{display:grid;gap:10px}
+.mailform b{font-size:15px}
+.mailform input{font:inherit;font-size:16px;padding:12px 14px;border-radius:14px;border:1px solid var(--chrome-line);background:var(--panel);color:var(--chrome-ink);width:100%}
+.sync-sub{font-size:13px;color:var(--chrome-soft)}
+.sync-msg{margin:0;font-size:13.5px;color:#b2352b}
+.sync-msg.ok{color:#3d7a46}
+.sync-links{display:flex;justify-content:space-between;gap:10px}
+.linkbtn{border:0;background:none;padding:4px 0;font:inherit;font-size:13.5px;color:var(--chrome-soft);text-decoration:underline;cursor:pointer}
 .badge{font-size:11px;font-weight:600;padding:2px 7px;border-radius:99px;background:var(--chrome-line)}
 .badge.done{background:rgba(217,164,65,.25);color:var(--amber-ink)}
 
@@ -852,13 +861,25 @@ const Sync = {
     if (!u) { this.synced = {}; this.save(); }
     this.ui(); if (u) this.schedule(0);
   },
+  AUTH_DE: {
+    'auth/invalid-email':'Diese E-Mail-Adresse ist ungültig.', 'auth/missing-email':'Bitte eine E-Mail-Adresse eingeben.',
+    'auth/missing-password':'Bitte ein Passwort eingeben.', 'auth/weak-password':'Das Passwort braucht mindestens 6 Zeichen.',
+    'auth/email-already-in-use':'Zu dieser E-Mail gibt es schon ein Konto – bitte anmelden.',
+    'auth/invalid-credential':'E-Mail oder Passwort stimmt nicht.', 'auth/invalid-login-credentials':'E-Mail oder Passwort stimmt nicht.',
+    'auth/wrong-password':'E-Mail oder Passwort stimmt nicht.', 'auth/user-not-found':'E-Mail oder Passwort stimmt nicht.',
+    'auth/too-many-requests':'Zu viele Versuche – bitte kurz warten.',
+    'auth/operation-not-allowed':'Diese Anmeldeart ist in Firebase noch nicht eingeschaltet.',
+    'auth/account-exists-with-different-credential':'Zu dieser E-Mail gibt es schon ein Konto mit einer anderen Anmeldeart.',
+    'auth/popup-blocked':'Das Anmeldefenster wurde blockiert – Pop-ups erlauben.',
+    'auth/unauthorized-domain':'Diese Adresse ist in Firebase nicht freigegeben.',
+    'auth/network-request-failed':'Keine Internetverbindung.', 'auth/requires-recent-login':'Bitte zur Sicherheit erneut anmelden.'
+  },
   onError(e) {
     console.warn('Sync', e);
     const code = e && e.code || '';
-    this.err = code === 'auth/unauthorized-domain' ? 'Diese Adresse ist in Firebase nicht freigegeben.'
-      : code.includes('permission') ? 'Keine Berechtigung – Firestore-Regeln prüfen.'
-      : code === 'auth/network-request-failed' || code === 'unavailable' ? 'Offline – wird später abgeglichen.'
-      : 'Fehler bei der Synchronisierung.';
+    this.err = this.AUTH_DE[code] || (code.includes('permission') ? 'Keine Berechtigung – Firestore-Regeln prüfen.'
+      : code === 'unavailable' ? 'Offline – wird später abgeglichen.' : 'Fehler bei der Synchronisierung.');
+    if (code.startsWith('auth/') && !this.user) { this.state = 'out'; this.ui(); return; }   // nur die Anmeldung ist fehlgeschlagen
     this.state = code === 'unavailable' || code === 'auth/network-request-failed' ? 'offline' : 'error';
     this.ui();
   },
@@ -924,22 +945,38 @@ const Sync = {
     if (this.again) { this.again = false; this.schedule(500); }
   },
   markDeleted(id) { this.deleted[id] = Date.now(); this.save(); this.schedule(500); },
+  view: 'main', msg: '',                         // Kontobereich: main | mail | delete
   async signIn() {
     if (!this.api) { toast('Synchronisierung lädt noch …'); return; }
-    try { await this.api.signIn(); } catch (e) { this.onError(e); toast(this.err); }
+    this.err = ''; try { await this.api.signIn(); } catch (e) { this.onError(e); toast(this.err); }
   },
+  async mail(kind, email, pw) {
+    if (!this.api) { toast('Synchronisierung lädt noch …'); return; }
+    email = (email || '').trim(); this.msg = '';
+    try {
+      if (kind === 'reset') {
+        if (!email) { this.flash('Bitte zuerst deine E-Mail-Adresse eingeben.'); return; }
+        await this.api.resetPassword(email);
+        this.flash('Falls es ein Konto zu dieser Adresse gibt, ist eine E-Mail zum Zurücksetzen unterwegs.', true); return;
+      }
+      if (kind === 'up') await this.api.signUpEmail(email, pw); else await this.api.signInEmail(email, pw);
+      this.view = 'main';
+    } catch (e) { console.warn('Sync', e); this.flash(this.AUTH_DE[e.code] || 'Das hat nicht geklappt.'); }
+  },
+  flash(text, ok) { this.msg = text; this.msgOk = !!ok; this.ui(); },
   async signOut() {
     if (!confirm('Abmelden? Deine Texte bleiben auf diesem Gerät und in der Cloud erhalten.')) return;
-    await this.push(); await this.api.signOut();
+    await this.push(); await this.api.signOut(); this.view = 'main';
     if (confirm('Texte zusätzlich von diesem Gerät entfernen? (Sinnvoll auf fremden Geräten – in der Cloud bleiben sie erhalten.)')) {
       docs = []; store.set('adler500.docs', []); this.synced = {}; this.deleted = {}; this.save();
       doc = null; loadDoc(newDoc()); renderArchive(true); toast('Abgemeldet und vom Gerät entfernt');
     } else toast('Abgemeldet');
   },
-  async deleteCloud() {
-    if (!confirm('Alle Texte in der Cloud und dein Konto löschen? Die Texte auf diesem Gerät bleiben erhalten. Das lässt sich nicht rückgängig machen.')) return;
-    try { await this.api.deleteEverything(this.user.uid); this.synced = {}; this.deleted = {}; this.save(); toast('Cloud-Daten und Konto gelöscht'); }
-    catch (e) { this.onError(e); toast('Löschen fehlgeschlagen'); }
+  async deleteCloud(pw) {
+    if (this.user.provider === 'password' && !pw) { this.flash('Bitte zur Bestätigung dein Passwort eingeben.'); return; }
+    if (!confirm('Alle Texte in der Cloud und dein Konto endgültig löschen? Die Texte auf diesem Gerät bleiben erhalten.')) return;
+    try { await this.api.deleteEverything(this.user.uid, pw); this.synced = {}; this.deleted = {}; this.save(); this.view = 'main'; toast('Cloud-Daten und Konto gelöscht'); }
+    catch (e) { console.warn('Sync', e); this.flash(this.AUTH_DE[e.code] || 'Löschen fehlgeschlagen.'); }
   },
   label() {
     if (!this.enabled || !this.user) return null;
@@ -948,19 +985,53 @@ const Sync = {
   ui() {
     const l = this.label(); if (l && !dirty) $('#saveTxt').textContent = l;
     $('#saveDot').classList.toggle('cloud', this.state === 'idle' && !!this.user);
-    const box = document.querySelector('#syncBox'); if (box) box.innerHTML = this.boxHtml(), this.bindBox(box);
+    const box = document.querySelector('#syncBox'); if (!box) return;
+    // Eingaben im Formular beim Neuzeichnen behalten
+    const keep = {}; box.querySelectorAll('input').forEach(i => { keep[i.name] = i.value; });
+    const focused = box.contains(document.activeElement) ? document.activeElement.name : null;
+    box.innerHTML = this.boxHtml(); this.bindBox(box);
+    box.querySelectorAll('input').forEach(i => { if (keep[i.name] != null) i.value = keep[i.name]; });
+    if (focused) { const f = box.querySelector(`input[name="${focused}"]`); if (f) f.focus(); }
   },
   boxHtml() {
     if (!this.enabled) return '';
+    const msg = this.msg ? `<p class="sync-msg${this.msgOk ? ' ok' : ''}">${esc(this.msg)}</p>` : '';
     if (this.state === 'loading') return `<div class="sync-row"><div><b>Auf allen Geräten schreiben</b><span>Verbinde …</span></div></div>`;
-    if (!this.user) return `<div class="sync-row"><div><b>Auf allen Geräten schreiben</b><span>${this.state === 'error' ? esc(this.err || '') : 'Melde dich an, dann sind deine Texte auf iPhone, iPad und Computer gleich.'}</span></div>
-      <button class="btn primary" data-s="in"><span class="g">G</span>Mit Google anmelden</button></div>`;
+    if (!this.user && this.view === 'mail') return `<form class="mailform" data-f="mail" novalidate>
+        <b>Mit E-Mail anmelden</b>
+        <input name="email" type="email" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="E-Mail-Adresse">
+        <input name="pw" type="password" autocomplete="current-password" placeholder="Passwort (mind. 6 Zeichen)">
+        ${msg}
+        <div class="sync-actions"><button class="btn primary" type="submit">Anmelden</button><button class="btn" type="button" data-s="up">Konto erstellen</button></div>
+        <div class="sync-links"><button type="button" class="linkbtn" data-s="reset">Passwort vergessen?</button><button type="button" class="linkbtn" data-s="back">Zurück</button></div>
+      </form>`;
+    if (!this.user) return `<div class="sync-row"><div><b>Auf allen Geräten schreiben</b><span>${this.err ? esc(this.err) : 'Melde dich an, dann sind deine Texte auf iPhone, iPad und Computer gleich.'}</span></div>
+      <div class="sync-actions"><button class="btn primary" data-s="in"><span class="g">G</span>Mit Google</button><button class="btn" data-s="mail">✉︎ Mit E-Mail</button></div></div>`;
+    if (this.view === 'delete') return `<form class="mailform" data-f="del" novalidate>
+        <b>Cloud-Daten und Konto löschen</b>
+        <span class="sync-sub">Alle Texte in der Cloud und dein Konto werden entfernt. Auf diesem Gerät bleiben die Texte erhalten.</span>
+        ${this.user.provider === 'password' ? '<input name="pw" type="password" autocomplete="current-password" placeholder="Passwort zur Bestätigung">' : ''}
+        ${msg}
+        <div class="sync-actions"><button class="btn danger" type="submit">Endgültig löschen</button><button class="btn" type="button" data-s="back">Abbrechen</button></div>
+      </form>`;
     const when = this.lastOk ? new Date(this.lastOk).toLocaleTimeString('de-DE', { hour:'2-digit', minute:'2-digit' }) : '';
-    return `<div class="sync-row"><div><b>${esc(this.user.name || this.user.email)}</b><span>${esc(this.user.email)} · ${esc(this.label() || '')}${when && this.state === 'idle' ? ' · ' + when : ''}</span></div>
+    const via = this.user.provider === 'password' ? 'E-Mail' : 'Google';
+    return `<div class="sync-row"><div><b>${esc(this.user.name || this.user.email)}</b><span>${esc(this.user.name ? this.user.email + ' · ' : '')}über ${via} · ${esc(this.label() || '')}${when && this.state === 'idle' ? ' · ' + when : ''}</span></div>
       <div class="sync-actions"><button class="btn" data-s="out">Abmelden</button><button class="btn danger" data-s="del">Cloud löschen</button></div></div>`;
   },
   bindBox(box) {
-    box.querySelectorAll('[data-s]').forEach(b => b.onclick = () => ({ in:() => this.signIn(), out:() => this.signOut(), del:() => this.deleteCloud() })[b.dataset.s]());
+    const val = n => (box.querySelector(`input[name="${n}"]`) || {}).value || '';
+    const acts = {
+      in: () => this.signIn(), out: () => this.signOut(),
+      mail: () => { this.view = 'mail'; this.msg = ''; this.ui(); const e = box.querySelector('input[name="email"]'); if (e) e.focus(); },
+      back: () => { this.view = 'main'; this.msg = ''; this.ui(); },
+      del: () => { this.view = 'delete'; this.msg = ''; this.ui(); },
+      up: () => this.mail('up', val('email'), val('pw')),
+      reset: () => this.mail('reset', val('email'))
+    };
+    box.querySelectorAll('[data-s]').forEach(b => b.onclick = ev => { ev.preventDefault(); acts[b.dataset.s](); });
+    const f = box.querySelector('form');
+    if (f) f.onsubmit = ev => { ev.preventDefault(); f.dataset.f === 'del' ? this.deleteCloud(val('pw')) : this.mail('in', val('email'), val('pw')); };
   }
 };
 const nextNo = () => docs.reduce((m, d) => Math.max(m, d.no || 0), 0) + 1;

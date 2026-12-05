@@ -25,7 +25,8 @@ export async function start(config, callbacks) {
   A.getRedirectResult(auth).catch(e => cb.onError(e));
   A.onAuthStateChanged(auth, user => {
     if (unsub) { unsub(); unsub = null; }
-    cb.onUser(user ? { uid: user.uid, name: user.displayName || '', email: user.email || '' } : null);
+    const provider = user && user.providerData[0] ? user.providerData[0].providerId : '';
+    cb.onUser(user ? { uid: user.uid, name: user.displayName || '', email: user.email || '', provider } : null);
     if (!user) return;
     unsub = F.onSnapshot(F.collection(db, 'users', user.uid, 'docs'), { includeMetadataChanges: false }, snap => {
       const list = snap.docChanges().filter(c => c.type !== 'removed').map(c => ({ id: c.doc.id, ...c.doc.data() }));
@@ -47,6 +48,11 @@ export async function signIn() {
 
 export const signOut = () => A.signOut(auth);
 
+// Anmeldung mit E-Mail und Passwort
+export const signInEmail = (email, pw) => A.signInWithEmailAndPassword(auth, email, pw);
+export const signUpEmail = (email, pw) => A.createUserWithEmailAndPassword(auth, email, pw);
+export const resetPassword = email => A.sendPasswordResetEmail(auth, email);
+
 // upserts: vollständige Texte; deletes: [[id, Zeitpunkt]] – als Grabstein, damit andere Geräte mitlöschen
 export async function write(uid, upserts, deletes) {
   const ops = [...upserts.map(d => ['set', d]), ...deletes.map(([id, ts]) => ['del', id, ts])];
@@ -61,14 +67,16 @@ export async function write(uid, upserts, deletes) {
 }
 
 // Alle Cloud-Daten und das Konto selbst löschen (Recht auf Löschung)
-export async function deleteEverything(uid) {
+export async function deleteEverything(uid, pw) {
+  const u = auth.currentUser;
+  // E-Mail-Konten bestätigen vorab mit dem Passwort (Firebase verlangt eine frische Anmeldung)
+  if (pw && u.email) await A.reauthenticateWithCredential(u, A.EmailAuthProvider.credential(u.email, pw));
   const snap = await F.getDocs(F.collection(db, 'users', uid, 'docs'));
   for (let i = 0; i < snap.docs.length; i += 400) {
     const b = F.writeBatch(db);
     snap.docs.slice(i, i + 400).forEach(d => b.delete(d.ref));
     await b.commit();
   }
-  const u = auth.currentUser;
   try { await A.deleteUser(u); }
   catch (e) {
     if (e.code !== 'auth/requires-recent-login') throw e;

@@ -16,6 +16,9 @@ Damit man sich in Adler 500 mit Google anmelden kann und die Texte auf allen Ger
 1. Links **Build → Authentication** → **Jetzt starten**.
 2. Reiter **Anmeldemethode** → **Google** → **Aktivieren**, deine E-Mail als Support-Adresse wählen → **Speichern**.
 
+### Optional: Anmeldung mit E-Mail und Passwort
+Im selben Reiter **Anmeldemethode** → **Neuen Anbieter hinzufügen** → **E-Mail-Adresse/Passwort** → den ersten Schalter **Aktivieren** (den zweiten, „E-Mail-Link“, aus lassen) → **Speichern**.
+
 ## 4. Deine Adressen freigeben
 **Authentication → Einstellungen → Autorisierte Domains → Domain hinzufügen**:
 - `adler500.tehh.de`

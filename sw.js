@@ -1,5 +1,5 @@
 // Adler 500 – Offline-Cache. Netz zuerst für die App selbst, Cache zuerst für Schriften und die Firebase-Bibliothek.
-const CACHE = 'adler500-v15';
+const CACHE = 'adler500-v16';
 const CORE = ['./', './index.html', './manifest.webmanifest', './icon.svg', './icon-180.png', './icon-512.png',
   './sounds/typewriter.wav', './fonts/fonts.css', './fonts/courier-prime-400.woff2', './fonts/inter.woff2', './fonts/newsreader.woff2',
   './firebase-config.js', './sync-firebase.js'];
